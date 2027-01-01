@@ -43,6 +43,7 @@ jobs:
           gh release download v4.4.2 --repo KhronosGroup/KTX-Software --pattern 'KTX-Software-4.4.2-Linux-x86_64.deb' --dir "$RUNNER_TEMP"
           sudo dpkg -i "$RUNNER_TEMP"/KTX-Software-4.4.2-Linux-x86_64.deb || sudo apt-get install -f -y -qq
           toktx --version; ktx --version
+          echo "CPU $(nproc)코어, 메모리 $(free -g | awk '/Mem/{print $2}') GB, 디스크 여유 $(df -BG --output=avail "$RUNNER_TEMP" | tail -1)"; lscpu | grep -E "Model name"
           mkdir -p "$SATBAKE_HOME"
       - name: 타일 굽기 (shard ${{ matrix.shard }} / ${{ inputs.shards }})
         working-directory: tools

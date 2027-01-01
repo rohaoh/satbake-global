@@ -9,7 +9,9 @@ import numpy as np
 from osgeo import gdal
 from common import *
 gdal.UseExceptions()
-TOKTX = os.environ.get("TOKTX", os.path.join(BIN, "toktx")); KTX = os.environ.get("KTX", os.path.join(BIN, "ktx"))
+import shutil
+TOKTX = os.environ.get("TOKTX") or (shutil.which("toktx") if sys.platform != "darwin" else None) or os.path.join(BIN, "toktx")
+KTX = os.environ.get("KTX") or (shutil.which("ktx") if sys.platform != "darwin" else None) or os.path.join(BIN, "ktx")
 ENV = dict(os.environ, DYLD_LIBRARY_PATH=BIN) if sys.platform == "darwin" else dict(os.environ)
 def read(path, bands=None):
     ds = gdal.Open(path); n = ds.RasterCount
