@@ -13,7 +13,22 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
     RUN = os.environ.get("GITHUB_RUN_ID", "local")           # 묶음 이름에 실행 번호를 넣어 다음 실행이 이전 묶음을 덮어쓰지 않게 한다
     if not os.environ.get("NO_UPLOAD"):                      # 이전 실행들이 릴리스에 올린 타일 목록을 읽어 그 타일은 건너뛴다
         d = os.path.join(HOME, "prev"); os.makedirs(d, exist_ok=True)
-        subprocess.run(["gh", "release", "download", tag, "--pattern", "tiles_*.txt", "--dir", d, "--clobber"])
+        import random
+        repo = os.environ.get("GITHUB_REPOSITORY", "")
+        def expected_lists():     # 릴리스에 실제로 올라온 타일 목록 파일 수(페이지를 넘겨 전부 센다)
+            r = subprocess.run(["gh", "api", "--paginate", f"repos/{repo}/releases/tags/{tag}", "--jq", ".id"], capture_output=True, text=True)
+            rid = r.stdout.split()[0] if r.returncode == 0 and r.stdout.split() else None
+            if not rid: return None
+            r = subprocess.run(["gh", "api", "--paginate", f"repos/{repo}/releases/{rid}/assets?per_page=100", "--jq", ".[].name"], capture_output=True, text=True)
+            return sum(1 for n in r.stdout.split() if n.startswith("tiles_")) if r.returncode == 0 else None
+        ok = False
+        for attempt in range(8):    # 동시에 20개 작업이 요청해 실패하면 목록을 못 읽고 이미 구운 타일을 처음부터 다시 굽는다 → 끝까지 확인하고 실패하면 작업을 멈춘다
+            rc = subprocess.run(["gh", "release", "download", tag, "--pattern", "tiles_*.txt", "--dir", d, "--clobber"]).returncode
+            want = expected_lists(); have = sum(1 for f in os.listdir(d) if f.startswith("tiles_"))
+            print(f"타일 목록 읽기 시도 {attempt + 1}: rc={rc} 릴리스 {want}개, 받음 {have}개", flush=True)
+            if rc == 0 and want is not None and have >= want: ok = True; break
+            time.sleep(15 * (attempt + 1) + random.random() * 20)
+        if not ok: sys.exit("타일 목록을 못 읽어 이미 구운 타일을 다시 굽게 될 수 있어 멈춘다")
         for f in os.listdir(d):
             if f.startswith("tiles_"): ex |= set(open(os.path.join(d, f)).read().split())
         print("제외 타일(이전 실행 포함)", len(ex), flush=True)
