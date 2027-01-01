@@ -10,7 +10,14 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
     deadline = time.time() + min(float(os.environ.get("SHARD_HOURS", "5.5")), 5.6) * 3600
     workers = int(os.environ.get("WORKERS", "3")); bundle_n = int(os.environ.get("BUNDLE", "120")); tag = os.environ.get("TAG", "global-v1")
     ex = set(open("exclude.txt").read().split()) if os.path.exists("exclude.txt") else set()
-    tiles = [t for t in g.land_tiles() if f"{t[0]}_{t[1]}" not in ex]
+    RUN = os.environ.get("GITHUB_RUN_ID", "local")           # 묶음 이름에 실행 번호를 넣어 다음 실행이 이전 묶음을 덮어쓰지 않게 한다
+    if not os.environ.get("NO_UPLOAD"):                      # 이전 실행들이 릴리스에 올린 타일 목록을 읽어 그 타일은 건너뛴다
+        d = os.path.join(HOME, "prev"); os.makedirs(d, exist_ok=True)
+        subprocess.run(["gh", "release", "download", tag, "--pattern", "tiles_*.txt", "--dir", d, "--clobber"])
+        for f in os.listdir(d):
+            if f.startswith("tiles_"): ex |= set(open(os.path.join(d, f)).read().split())
+        print("제외 타일(이전 실행 포함)", len(ex), flush=True)
+    tiles =[t for t in g.land_tiles() if f"{t[0]}_{t[1]}" not in ex]
     mine = [t for i, t in enumerate(tiles) if i % of == shard]
     if os.environ.get("LIMIT"): mine = mine[:int(os.environ["LIMIT"])]
     print(f"shard {shard}/{of}: 전체 {len(tiles)} 중 {len(mine)} 타일", flush=True)
@@ -18,17 +25,19 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
     def flush():
         global seq, pending
         if not pending: return
-        name = os.path.join(HOME, f"g_{shard:02d}_{seq:03d}.tar"); seq += 1
+        name = os.path.join(HOME, f"g_{RUN}_{shard:02d}_{seq:03d}.tar"); seq += 1
+        lst = name.replace("/g_", "/tiles_").replace(".tar", ".txt"); open(lst, "w").write("\n".join(pending) + "\n")
         with tarfile.open(name, "w") as tf:
             for k in pending:
                 for sub, ext in (("base240", "ktx2"), ("dem240", "f16z")): tf.add(os.path.join(g.G_OUT, sub, f"{k}.{ext}"), arcname=f"_global/{sub}/{k}.{ext}")
         print("묶음", name, os.path.getsize(name) // 1048576, "MB", len(pending), "타일", flush=True)
         if not os.environ.get("NO_UPLOAD"):
             for i in range(5):
-                if subprocess.run(["gh", "release", "upload", tag, name, "--clobber"]).returncode == 0: break
+                # 타일 목록은 묶음이 올라간 뒤에 올린다: 목록이 있으면 그 타일은 릴리스에 확실히 있다
+                if subprocess.run(["gh", "release", "upload", tag, name, "--clobber"]).returncode == 0 and subprocess.run(["gh", "release", "upload", tag, lst, "--clobber"]).returncode == 0: break
                 time.sleep(30 * (i + 1))
             else: raise SystemExit("업로드 실패")
-            os.remove(name)
+            os.remove(name); os.remove(lst)
             for k in pending:
                 for sub, ext in (("base240", "ktx2"), ("dem240", "f16z")): os.remove(os.path.join(g.G_OUT, sub, f"{k}.{ext}"))
         pending = []
@@ -49,6 +58,7 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
             if len(pending) >= bundle_n: flush()
     flush()
     left = [f"{t[0]}_{t[1]}" for t in queue]
-    open(os.path.join(HOME, f"report_{shard:02d}.txt"), "w").write(f"failed {' '.join(failed)}\nleft {' '.join(left)}\n")
+    rep = os.path.join(HOME, f"report_{RUN}_{shard:02d}.txt")
+    open(rep, "w").write(f"failed {' '.join(failed)}\nleft {' '.join(left)}\n")
     print("끝: 실패", failed, "남음", len(left), flush=True)
-    if not os.environ.get("NO_UPLOAD"): subprocess.run(["gh", "release", "upload", tag, os.path.join(HOME, f"report_{shard:02d}.txt"), "--clobber"])
+    if not os.environ.get("NO_UPLOAD"): subprocess.run(["gh", "release", "upload", tag, rep, "--clobber"])
