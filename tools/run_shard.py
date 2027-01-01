@@ -6,7 +6,8 @@ import bake_global as g
 from common import *
 if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 가져올 때 본문이 다시 돌지 않게
     shard, of = int(sys.argv[1]), int(sys.argv[2])
-    deadline = time.time() + float(os.environ.get("SHARD_HOURS", "5.5")) * 3600
+    # 작업은 355분에 강제 종료된다(GitHub 한도 6시간). 마무리(굽던 타일 + 마지막 묶음 업로드) 여유를 위해 5.6시간을 넘기지 못하게 막는다
+    deadline = time.time() + min(float(os.environ.get("SHARD_HOURS", "5.5")), 5.6) * 3600
     workers = int(os.environ.get("WORKERS", "3")); bundle_n = int(os.environ.get("BUNDLE", "120")); tag = os.environ.get("TAG", "global-v1")
     ex = set(open("exclude.txt").read().split()) if os.path.exists("exclude.txt") else set()
     tiles = [t for t in g.land_tiles() if f"{t[0]}_{t[1]}" not in ex]
