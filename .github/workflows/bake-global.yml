@@ -29,11 +29,12 @@ jobs:
         shard: ${{ fromJson(needs.prepare.outputs.matrix) }}
     env:
       GH_TOKEN: ${{ github.token }}
-      SATBAKE_HOME: ${{ runner.temp }}/sb
       SHARD_HOURS: ${{ inputs.hours }}
       WORKERS: "3"
     steps:
       - uses: actions/checkout@v4
+      - name: 작업 폴더 지정
+        run: echo "SATBAKE_HOME=$RUNNER_TEMP/sb" >> "$GITHUB_ENV"
       - name: 도구 설치 (GDAL, numpy, zstandard, toktx)
         run: |
           sudo apt-get update -qq
