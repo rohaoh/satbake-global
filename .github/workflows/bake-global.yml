@@ -31,6 +31,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       SHARD_HOURS: ${{ inputs.hours }}
       WORKERS: "3"
+      SAT_GTHREADS: "4"
       BUNDLE: "10"
     steps:
       - uses: actions/checkout@v4
@@ -48,4 +49,4 @@ jobs:
           mkdir -p "$SATBAKE_HOME"
       - name: 타일 굽기 (shard ${{ matrix.shard }} / ${{ inputs.shards }})
         working-directory: tools
-        run: python3 -W ignore run_shard.py ${{ matrix.shard }} ${{ inputs.shards }}
+        run: nice -n 10 python3 -W ignore run_shard.py ${{ matrix.shard }} ${{ inputs.shards }}
