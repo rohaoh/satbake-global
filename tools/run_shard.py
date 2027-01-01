@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""GitHub Actions 한 작업(shard)이 전 세계 바탕 타일 일부를 굽고, 묶음(tar)을 릴리스에 올린다.
+사용: run_shard.py <shard> <of>   환경변수: SHARD_HOURS(기본 5.5), WORKERS(기본 3), BUNDLE(기본 120 타일), NO_UPLOAD=1(시험용), LIMIT(시험용 타일 수), TAG(기본 global-v1)"""
+import os, sys, time, subprocess, tarfile, concurrent.futures as cf
+import bake_global as g
+from common import *
+if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 가져올 때 본문이 다시 돌지 않게
+    shard, of = int(sys.argv[1]), int(sys.argv[2])
+    deadline = time.time() + float(os.environ.get("SHARD_HOURS", "5.5")) * 3600
+    workers = int(os.environ.get("WORKERS", "3")); bundle_n = int(os.environ.get("BUNDLE", "120")); tag = os.environ.get("TAG", "global-v1")
+    ex = set(open("exclude.txt").read().split()) if os.path.exists("exclude.txt") else set()
+    tiles = [t for t in g.land_tiles() if f"{t[0]}_{t[1]}" not in ex]
+    mine = [t for i, t in enumerate(tiles) if i % of == shard]
+    if os.environ.get("LIMIT"): mine = mine[:int(os.environ["LIMIT"])]
+    print(f"shard {shard}/{of}: 전체 {len(tiles)} 중 {len(mine)} 타일", flush=True)
+    seq = 0; pending = []; failed = []
+    def flush():
+        global seq, pending
+        if not pending: return
+        name = os.path.join(HOME, f"g_{shard:02d}_{seq:03d}.tar"); seq += 1
+        with tarfile.open(name, "w") as tf:
+            for k in pending:
+                for sub, ext in (("base240", "ktx2"), ("dem240", "f16z")): tf.add(os.path.join(g.G_OUT, sub, f"{k}.{ext}"), arcname=f"_global/{sub}/{k}.{ext}")
+        print("묶음", name, os.path.getsize(name) // 1048576, "MB", len(pending), "타일", flush=True)
+        if not os.environ.get("NO_UPLOAD"):
+            for i in range(5):
+                if subprocess.run(["gh", "release", "upload", tag, name, "--clobber"]).returncode == 0: break
+                time.sleep(30 * (i + 1))
+            else: raise SystemExit("업로드 실패")
+            os.remove(name)
+            for k in pending:
+                for sub, ext in (("base240", "ktx2"), ("dem240", "f16z")): os.remove(os.path.join(g.G_OUT, sub, f"{k}.{ext}"))
+        pending = []
+    tries = {}
+    queue = list(mine); active = {}
+    with cf.ProcessPoolExecutor(workers) as pool:
+        while (queue and time.time() < deadline - 900) or active:
+            while queue and len(active) < workers and time.time() < deadline - 900: t = queue.pop(0); active[pool.submit(g.work, t)] = t
+            if not active: break
+            done, _ = cf.wait(active, return_when=cf.FIRST_COMPLETED)
+            for fu in done:
+                t = active.pop(fu); k = f"{t[0]}_{t[1]}"
+                try: fu.result(); pending.append(k); print("완료", k, flush=True)
+                except Exception as e:
+                    tries[k] = tries.get(k, 0) + 1; print("실패", k, tries[k], str(e)[:120], flush=True)
+                    if tries[k] < 3: queue.append(t)
+                    else: failed.append(k)
+            if len(pending) >= bundle_n: flush()
+    flush()
+    left = [f"{t[0]}_{t[1]}" for t in queue]
+    open(os.path.join(HOME, f"report_{shard:02d}.txt"), "w").write(f"failed {' '.join(failed)}\nleft {' '.join(left)}\n")
+    print("끝: 실패", failed, "남음", len(left), flush=True)
+    if not os.environ.get("NO_UPLOAD"): subprocess.run(["gh", "release", "upload", tag, os.path.join(HOME, f"report_{shard:02d}.txt"), "--clobber"])
