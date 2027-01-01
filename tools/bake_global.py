@@ -8,7 +8,7 @@ import numpy as np
 from osgeo import gdal
 from common import *
 import bake, fetch, fetch_list
-gdal.UseExceptions()
+gdal.UseExceptions(); gdal.PushErrorHandler('CPLQuietErrorHandler')
 G_OUT = os.path.join(OUT, "_global"); PROG = os.path.join(HOME, "progress_global.json")
 PX = 1024; DEG = 2; RES = 1 / 512.0
 def land_tiles():

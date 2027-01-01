@@ -21,9 +21,9 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
     mine = [t for i, t in enumerate(tiles) if i % of == shard]
     if os.environ.get("LIMIT"): mine = mine[:int(os.environ["LIMIT"])]
     print(f"shard {shard}/{of}: 전체 {len(tiles)} 중 {len(mine)} 타일", flush=True)
-    seq = 0; pending = []; failed = []
+    seq = 0; pending = []; failed = []; last_flush = time.time()
     def flush():
-        global seq, pending
+        global seq, pending, last_flush
         if not pending: return
         name = os.path.join(HOME, f"g_{RUN}_{shard:02d}_{seq:03d}.tar"); seq += 1
         lst = name.replace("/g_", "/tiles_").replace(".tar", ".txt"); open(lst, "w").write("\n".join(pending) + "\n")
@@ -36,18 +36,19 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
                 # 타일 목록은 묶음이 올라간 뒤에 올린다: 목록이 있으면 그 타일은 릴리스에 확실히 있다
                 if subprocess.run(["gh", "release", "upload", tag, name, "--clobber"]).returncode == 0 and subprocess.run(["gh", "release", "upload", tag, lst, "--clobber"]).returncode == 0: break
                 time.sleep(30 * (i + 1))
-            else: raise SystemExit("업로드 실패")
+            else:      # 올리지 못해도 타일은 지우지 않고 다음 묶음에 다시 담는다 (러너가 갑자기 꺼지지 않는 한 잃지 않는다)
+                print("업로드 실패, 다음에 다시 시도", name, flush=True); os.remove(name); os.remove(lst); last_flush = time.time(); return
             os.remove(name); os.remove(lst)
             for k in pending:
                 for sub, ext in (("base240", "ktx2"), ("dem240", "f16z")): os.remove(os.path.join(g.G_OUT, sub, f"{k}.{ext}"))
-        pending = []
+        pending = []; last_flush = time.time()
     tries = {}
     queue = list(mine); active = {}
     with cf.ProcessPoolExecutor(workers) as pool:
         while (queue and time.time() < deadline - 900) or active:
             while queue and len(active) < workers and time.time() < deadline - 900: t = queue.pop(0); active[pool.submit(g.work, t)] = t
             if not active: break
-            done, _ = cf.wait(active, return_when=cf.FIRST_COMPLETED)
+            done, _ = cf.wait(active, timeout=120, return_when=cf.FIRST_COMPLETED)
             for fu in done:
                 t = active.pop(fu); k = f"{t[0]}_{t[1]}"
                 try: fu.result(); pending.append(k); print("완료", k, flush=True)
@@ -55,7 +56,8 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
                     tries[k] = tries.get(k, 0) + 1; print("실패", k, tries[k], str(e)[:120], flush=True)
                     if tries[k] < 3: queue.append(t)
                     else: failed.append(k)
-            if len(pending) >= bundle_n: flush()
+            # 묶음이 차거나, 마지막 업로드로부터 5분이 지나면 올린다: 러너가 강제로 꺼져도(실제로 일어남) 잃는 양을 몇 분 치로 줄인다
+            if len(pending) >= bundle_n or (pending and time.time() - last_flush > 300): flush()
     flush()
     left = [f"{t[0]}_{t[1]}" for t in queue]
     rep = os.path.join(HOME, f"report_{RUN}_{shard:02d}.txt")
