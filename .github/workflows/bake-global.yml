@@ -31,6 +31,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       SHARD_HOURS: ${{ inputs.hours }}
       WORKERS: "3"
+      BUNDLE: "40"
     steps:
       - uses: actions/checkout@v4
       - name: 작업 폴더 지정
