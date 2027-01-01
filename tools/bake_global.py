@@ -59,16 +59,21 @@ def do_tile(la, lo):
     # 바탕: Landsat 같은 계절 합성 (타일 범위를 임시 지역처럼 검색)
     w, s, e, n = lo, la, lo + DEG, la + DEG; tok = json.load(urllib.request.urlopen("https://planetarycomputer.microsoft.com/api/sas/v1/token/landsat-c2-l2", timeout=30))["token"]
     q = fetch_list.post("https://planetarycomputer.microsoft.com/api/stac/v1/search", {"collections": ["landsat-c2-l2"], "bbox": [w, s, e, n], "datetime": "2022-01-01/2025-12-31",
-                        "query": {"eo:cloud_cover": {"lt": 25}, "platform": {"in": ["landsat-8", "landsat-9"]}}, "limit": 200, "sortby": [{"field": "properties.eo:cloud_cover", "direction": "asc"}]})
-    feats = q["features"]; sel = []
-    for level in range(0, 4):
-        ms = fetch_list.season_months(rg, level); sel = [f for f in feats if int(f["properties"]["datetime"][5:7]) in ms]
-        if len({(f["properties"]["landsat:wrs_path"], f["properties"]["landsat:wrs_row"]) for f in sel}) >= 1 and len(sel) >= 4: break
+                        "query": {"eo:cloud_cover": {"lt": 40}, "platform": {"in": ["landsat-8", "landsat-9"]}}, "limit": 500, "sortby": [{"field": "properties.eo:cloud_cover", "direction": "asc"}]})
+    feats = q["features"]
     def overlap(f):    # 장면 상자가 타일을 덮는 비율. 가장자리만 스치는 장면(5% 미만)은 받지 않는다
         bb = f["bbox"]; ww = max(0, min(bb[2], e) - max(bb[0], w)); hh = max(0, min(bb[3], n) - max(bb[1], s)); return ww * hh / ((e - w) * (n - s))
+    byprow = {}
+    for f in feats:
+        if overlap(f) >= 0.05: byprow.setdefault((f["properties"]["landsat:wrs_path"], f["properties"]["landsat:wrs_row"]), []).append(f)
+    # 같은 계절을 우선하되, 경로/행마다 따로 넓힌다: 전체에서 한 번만 넓히면 그 계절에 장면이 없는 경로/행이 통째로 비어 단색 구멍이 된다
     groups = {}
-    for f in sel:
-        if overlap(f) >= 0.05: groups.setdefault((f["properties"]["landsat:wrs_path"], f["properties"]["landsat:wrs_row"]), []).append(f)
+    for pr, fs in byprow.items():
+        for level in range(0, 7):
+            ms = fetch_list.season_months(rg, level); sel = [f for f in fs if int(f["properties"]["datetime"][5:7]) in ms]
+            if len(sel) >= 4: break
+        if not sel: sel = fs
+        groups[pr] = sel
     PER_PATHROW = 5          # 경로/행마다 4~6장(구름 적은 순): 2장이면 중앙값이 평균이 되어 구름이 남는다
     chosen = [f for pr, fs in sorted(groups.items()) for f in fs[:PER_PATHROW]]
     tf = time.time(); failed_scenes = set()
@@ -87,17 +92,31 @@ def do_tile(la, lo):
     chosen = [f for f, ok in zip(chosen, okflags) if ok]
     if len(chosen) < 2 and len(okflags) >= 2: raise RuntimeError(f"쓸 수 있는 장면 {len(chosen)}장 (받은 시도 {len(okflags)}장)")
     t_fetch += time.time() - tf          # 받기 = 장면 검색 제외, 원격 읽기(워프) 시간
-    acc = []
-    for f in chosen:
-        qa = gdal.Open(rg.raw(f"ls_{f['id']}_qa.tif")).ReadAsArray(); bad = (qa & 0b111111) != 0     # 비트 0 채움, 1 확장 구름, 2 권운, 3 구름, 4 구름 그림자, 5 눈
-        ch = []
-        for b in ("red", "green", "blue"):
-            dn = gdal.Open(rg.raw(f"ls_{f['id']}_{b}.tif")).ReadAsArray().astype(np.float32); ch.append(np.where((dn > 0) & ~bad, np.clip(dn * 0.0000275 - 0.2, 0, 1), np.nan))
-        acc.append(np.stack(ch))
-    if not acc:                      # 바다만 걸친 타일 등: 고도만 남기고 영상은 단색(물)으로
-        img = np.zeros((3, PX, PX), np.uint8); img[:] = np.array([28, 52, 70], np.uint8)[:, None, None]
+    def stack(mask):       # mask: QA 비트(0 채움, 1 확장 구름, 2 권운, 3 구름, 4 구름 그림자, 5 눈) 중 가릴 것
+        out = []
+        for f in chosen:
+            qa = gdal.Open(rg.raw(f"ls_{f['id']}_qa.tif")).ReadAsArray(); bad = (qa & mask) != 0
+            ch = []
+            for b in ("red", "green", "blue"):
+                dn = gdal.Open(rg.raw(f"ls_{f['id']}_{b}.tif")).ReadAsArray().astype(np.float32); ch.append(np.where((dn > 0) & ~bad, np.clip(dn * 0.0000275 - 0.2, 0, 1), np.nan))
+            out.append(np.stack(ch))
+        return out
+    acc = stack(0b111111)
+    # 장면이 없거나(극지방: Landsat 은 위도 약 ±82.7° 너머를 찍지 않는다) 마스크로 비어 버린 화소는 단계적으로 채운다:
+    # 1) 눈 마스크 때문에 빈 곳(히말라야·알프스·극지 빙하처럼 1년 내내 눈인 곳)은 눈 마스크 없이 다시 합성해 실제 눈 색을 쓴다
+    # 2) 그래도 빈 곳은 고도로: 바다(≤ 5 m)는 물 색, 땅은 고위도(|위도| ≥ 60°)면 얼음색, 아니면 마른 땅 색
+    land = d[:PX, :PX].astype(np.float32) > 5
+    fb = np.zeros((3, PX, PX), np.uint8); fb[:] = np.array([28, 52, 70], np.uint8)[:, None, None]
+    fb[:, land] = np.array([228, 234, 240] if abs(la) >= 60 or abs(la + DEG) >= 60 else [118, 108, 88], np.uint8)[:, None]
+    def to_rgb(rho): return (np.clip(np.nan_to_num(rho, nan=0.0) / 0.30, 0, 1) ** (1 / 1.7) * 255).astype(np.uint8)
+    if not acc: img = fb
     else:
-        rho = bake.fast_median(np.stack(acc)); img = np.nan_to_num(np.clip(rho / 0.30, 0, 1) ** (1 / 1.7) * 255, nan=0.0).astype(np.uint8)
+        rho = bake.fast_median(np.stack(acc)); hole = np.isnan(rho).any(axis=0); img = to_rgb(rho)
+        if hole.mean() > 0.0005:
+            rho2 = bake.fast_median(np.stack(stack(0b011111))); hole2 = np.isnan(rho2).any(axis=0); img2 = to_rgb(rho2)
+            img[:, hole & ~hole2] = img2[:, hole & ~hole2]; hole = hole & hole2
+        img[:, hole] = fb[:, hole]
+    sea = ~land; img[:, sea] = np.maximum(img[:, sea], np.array([12, 30, 48], np.uint8)[:, None])     # 수면은 반사율이 0 에 가까워 새까맣게 나온다: 어두운 청색 하한을 둔다
     png = rg.raw("base.png"); bake.write_png(png, np.ascontiguousarray(img.transpose(1, 2, 0)))
     kfile = os.path.join(G_OUT, "base240", f"{la}_{lo}.ktx2"); bake.to_ktx2(png, kfile)
     tot = time.time() - t0; return {"dem": os.path.relpath(dfile, OUT), "base": os.path.relpath(kfile, OUT), "bytes": os.path.getsize(kfile), "scenes": len(acc), "sec": round(tot), "fetch_sec": round(t_fetch), "bake_sec": round(tot - t_fetch)}, rg
