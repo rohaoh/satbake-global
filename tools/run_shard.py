@@ -21,7 +21,7 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
     mine = [t for i, t in enumerate(tiles) if i % of == shard]
     if os.environ.get("LIMIT"): mine = mine[:int(os.environ["LIMIT"])]
     print(f"shard {shard}/{of}: 전체 {len(tiles)} 중 {len(mine)} 타일", flush=True)
-    seq = 0; pending = []; failed = []; last_flush = time.time()
+    seq = 0; pending = []; failed = []; last_flush = time.time(); last_mem = 0.0
     def flush():
         global seq, pending, last_flush
         if not pending: return
@@ -49,6 +49,12 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
             while queue and len(active) < workers and time.time() < deadline - 900: t = queue.pop(0); active[pool.submit(g.work, t)] = t
             if not active: break
             done, _ = cf.wait(active, timeout=120, return_when=cf.FIRST_COMPLETED)
+            if time.time() - last_mem > 240:       # 러너가 꺼지는 원인을 찾기 위한 기록: 남은 메모리·디스크, 굽는 프로세스 수
+                last_mem = time.time()
+                try:
+                    mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}; import shutil
+                    print(f"[자원] 메모리 남음 {mi['MemAvailable']//1024} MB / {mi['MemTotal']//1024} MB, 디스크 남음 {shutil.disk_usage(HOME).free//2**30} GB, 부하 {os.getloadavg()[0]:.1f}", flush=True)
+                except Exception: pass
             for fu in done:
                 t = active.pop(fu); k = f"{t[0]}_{t[1]}"
                 try: fu.result(); pending.append(k); print("완료", k, flush=True)
