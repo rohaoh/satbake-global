@@ -42,9 +42,16 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
             for k in pending:
                 for sub, ext in (("base240", "ktx2"), ("dem240", "f16z")): os.remove(os.path.join(g.G_OUT, sub, f"{k}.{ext}"))
         pending = []; last_flush = time.time()
+    def res():
+        try:
+            mi = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}; import shutil
+            return f"[메모리 남음 {mi['MemAvailable']//1024}/{mi['MemTotal']//1024} MB, 디스크 남음 {shutil.disk_usage(HOME).free//2**30} GB, 부하 {os.getloadavg()[0]:.1f}]"
+        except Exception: return ""
     tries = {}
     queue = list(mine); active = {}
-    with cf.ProcessPoolExecutor(workers) as pool:
+    import multiprocessing as mp
+    # 굽는 프로세스를 타일 3개마다 새로 만든다: 5개 작업이 모두 36~39번째 타일(프로세스당 12~13개)에서 죽었으므로 프로세스 안에 쌓이는 메모리가 원인으로 의심된다
+    with cf.ProcessPoolExecutor(workers, mp_context=mp.get_context("spawn"), max_tasks_per_child=int(os.environ.get("TASKS_PER_CHILD", "3"))) as pool:
         while (queue and time.time() < deadline - 900) or active:
             while queue and len(active) < workers and time.time() < deadline - 900: t = queue.pop(0); active[pool.submit(g.work, t)] = t
             if not active: break
@@ -57,7 +64,7 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
                 except Exception: pass
             for fu in done:
                 t = active.pop(fu); k = f"{t[0]}_{t[1]}"
-                try: fu.result(); pending.append(k); print("완료", k, flush=True)
+                try: fu.result(); pending.append(k); print("완료", k, res(), flush=True)
                 except Exception as e:
                     tries[k] = tries.get(k, 0) + 1; print("실패", k, tries[k], str(e)[:120], flush=True)
                     if tries[k] < 3: queue.append(t)
