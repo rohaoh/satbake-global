@@ -9,7 +9,7 @@ permissions:
   contents: write
 jobs:
   prepare:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
       done: ${{ steps.d.outputs.done }}
@@ -30,7 +30,7 @@ jobs:
           echo "done=$(cat done.txt)" >> "$GITHUB_OUTPUT"
   bake:
     needs: prepare
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 355
     strategy:
       fail-fast: false
