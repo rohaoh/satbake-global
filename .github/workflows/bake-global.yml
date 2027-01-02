@@ -42,9 +42,9 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       DONE_TILES: ${{ needs.prepare.outputs.done }}
       SHARD_HOURS: ${{ inputs.hours }}
-      WORKERS: "3"
-      SAT_GTHREADS: "4"
-      BUNDLE: "10"
+      WORKERS: "2"          # 3 이면 메모리가 4분 만에 8.7 GB → 0.26 GB 로 바닥나 러너가 종료 신호를 받고 죽었다(2027-01-02 로그 확인)
+      SAT_GTHREADS: "3"
+      BUNDLE: "1"           # 타일 1개마다 올린다(죽어도 끝낸 타일은 남는다)
     steps:
       - uses: actions/checkout@v4
       - name: 작업 폴더 지정
