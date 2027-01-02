@@ -11,7 +11,9 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
     workers = int(os.environ.get("WORKERS", "3")); bundle_n = int(os.environ.get("BUNDLE", "120")); tag = os.environ.get("TAG", "global-v1")
     ex = set(open("exclude.txt").read().split()) if os.path.exists("exclude.txt") else set()
     RUN = os.environ.get("GITHUB_RUN_ID", "local")           # 묶음 이름에 실행 번호를 넣어 다음 실행이 이전 묶음을 덮어쓰지 않게 한다
-    if not os.environ.get("NO_UPLOAD"):                      # 이전 실행들이 릴리스에 올린 타일 목록을 읽어 그 타일은 건너뛴다
+    if os.environ.get("DONE_TILES", "").split():             # 준비 작업이 한 번 읽어 넘겨 준 목록(작업마다 API 를 부르면 토큰 호출 한도가 찬다)
+        ex |= set(os.environ["DONE_TILES"].split()); print("제외 타일(준비 작업이 넘겨 줌)", len(ex), flush=True)
+    elif not os.environ.get("NO_UPLOAD"):                    # 이전 실행들이 릴리스에 올린 타일 목록을 읽어 그 타일은 건너뛴다
         d = os.path.join(HOME, "prev"); os.makedirs(d, exist_ok=True)
         import random
         repo = os.environ.get("GITHUB_REPOSITORY", "")

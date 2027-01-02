@@ -12,12 +12,22 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.m.outputs.matrix }}
+      done: ${{ steps.d.outputs.done }}
     steps:
       - id: m
         run: python3 -c "import json;print('matrix='+json.dumps(list(range(int('${{ inputs.shards }}')))))" >> "$GITHUB_OUTPUT"
       - name: 릴리스 만들기(이미 있으면 그대로)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release create global-v1 --repo "$GITHUB_REPOSITORY" --title "전 세계 바탕 타일 묶음" --notes "run_shard.py 가 올리는 tar 묶음" || true
+      - id: d
+        name: 이미 구운 타일 목록을 한 번만 읽어 모든 작업에 넘김(작업 20개가 각자 읽으면 토큰 호출 한도가 찬다)
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir -p p
+          for i in 1 2 3 4 5 6; do gh release download global-v1 --repo "$GITHUB_REPOSITORY" --pattern 'tiles_*.txt' --dir p --clobber && break; sleep $((i * 30)); done
+          cat p/tiles_*.txt 2>/dev/null | sort -u | tr '\n' ' ' > done.txt || true
+          echo "이미 구운 타일 $(wc -w < done.txt)개"
+          echo "done=$(cat done.txt)" >> "$GITHUB_OUTPUT"
   bake:
     needs: prepare
     runs-on: ubuntu-latest
@@ -29,6 +39,7 @@ jobs:
         shard: ${{ fromJson(needs.prepare.outputs.matrix) }}
     env:
       GH_TOKEN: ${{ github.token }}
+      DONE_TILES: ${{ needs.prepare.outputs.done }}
       SHARD_HOURS: ${{ inputs.hours }}
       WORKERS: "3"
       SAT_GTHREADS: "4"
@@ -50,7 +61,7 @@ jobs:
             i=$((i+1))
             if [ $((i % 10)) = 0 ]; then
               mkdir -p "$D/runnerlogs"; find /home/runner -path '*_diag/*.log' -mmin -400 2>/dev/null | head -30 | while read f; do tail -n 400 "$f" > "$D/runnerlogs/$(basename "$f")"; done
-              (cd "$D" && tar czf "$RUNNER_TEMP/$N" . 2>/dev/null) && gh release upload global-v1 "$RUNNER_TEMP/$N" --repo "$GITHUB_REPOSITORY" --clobber >/dev/null 2>&1
+              : # 릴리스 업로드는 토큰 호출 한도(시간당 1,000회)를 태워 작업이 죽었으므로 하지 않는다: 끝 단계에서 아티팩트로만 올린다
             fi
             sleep 30
           done
@@ -79,4 +90,11 @@ jobs:
         timeout-minutes: 5
         run: |
           D="$RUNNER_TEMP/diag"; mkdir -p "$D"; echo "step 끝 $(date -u +%FT%TZ) status=${{ job.status }}" >> "$D/hb.log"
-          (cd "$D" && tar czf "$RUNNER_TEMP/diag_${GITHUB_RUN_ID}_${{ matrix.shard }}_final.tgz" .) && gh release upload global-v1 "$RUNNER_TEMP/diag_${GITHUB_RUN_ID}_${{ matrix.shard }}_final.tgz" --repo "$GITHUB_REPOSITORY" --clobber || true
+      - name: 진단 기록 아티팩트로 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/diag
+          if-no-files-found: ignore
+          retention-days: 7
