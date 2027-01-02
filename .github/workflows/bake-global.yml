@@ -24,7 +24,7 @@ jobs:
         env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           mkdir -p p
-          for i in 1 2 3 4 5 6; do gh release download global-v1 --repo "$GITHUB_REPOSITORY" --pattern 'tiles_*.txt' --dir p --clobber && break; sleep $((i * 30)); done
+          gh release download global-v1 --repo "$GITHUB_REPOSITORY" --pattern 'tiles_*.txt' --dir p --clobber || true   # 실패해도 저장소의 tools/exclude.txt 가 있다
           cat p/tiles_*.txt 2>/dev/null | sort -u | tr '\n' ' ' > done.txt || true
           echo "이미 구운 타일 $(wc -w < done.txt)개"
           echo "done=$(cat done.txt)" >> "$GITHUB_OUTPUT"
