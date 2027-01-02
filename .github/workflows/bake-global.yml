@@ -5,6 +5,7 @@ on:
     inputs:
       shards: { description: "동시에 돌릴 작업 수(무료 플랜 동시 20개까지)", default: "20" }
       hours:  { description: "작업 하나가 일하는 최대 시간(6시간 한도 안쪽)", default: "5.5" }
+      only_shards: { description: "비우면 전부. 예: 8 또는 3,8 — 죽은 작업 조각만 대신 굽는다(같은 커밋의 exclude.txt 기준)", default: "" }
 permissions:
   contents: write
 jobs:
@@ -15,7 +16,7 @@ jobs:
       done: ${{ steps.d.outputs.done }}
     steps:
       - id: m
-        run: python3 -c "import json;print('matrix='+json.dumps(list(range(int('${{ inputs.shards }}')))))" >> "$GITHUB_OUTPUT"
+        run: python3 -c "import json;o=[int(x) for x in '${{ inputs.only_shards }}'.split(',') if x.strip()];print('matrix='+json.dumps(o or list(range(int('${{ inputs.shards }}')))))" >> "$GITHUB_OUTPUT"
       - name: 릴리스 만들기(이미 있으면 그대로)
         env: { GH_TOKEN: "${{ github.token }}" }
         run: gh release create global-v1 --repo "$GITHUB_REPOSITORY" --title "전 세계 바탕 타일 묶음" --notes "run_shard.py 가 올리는 tar 묶음" || true

@@ -11,8 +11,9 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
     workers = int(os.environ.get("WORKERS", "3")); bundle_n = int(os.environ.get("BUNDLE", "120")); tag = os.environ.get("TAG", "global-v1")
     ex = set(open("exclude.txt").read().split()) if os.path.exists("exclude.txt") else set()
     RUN = os.environ.get("GITHUB_RUN_ID", "local")           # 묶음 이름에 실행 번호를 넣어 다음 실행이 이전 묶음을 덮어쓰지 않게 한다
+    extra = set()      # 나눠 맡는 기준(ex)은 exclude.txt 만: 같은 실행의 다른 작업·대체 작업이 같은 조각을 갖게 한다. 이미 올라온 타일(extra)은 조각을 나눈 뒤에 뺀다
     if os.environ.get("DONE_TILES", "").split():             # 준비 작업이 한 번 읽어 넘겨 준 목록(작업마다 API 를 부르면 토큰 호출 한도가 찬다)
-        ex |= set(os.environ["DONE_TILES"].split()); print("제외 타일(준비 작업이 넘겨 줌)", len(ex), flush=True)
+        extra = set(os.environ["DONE_TILES"].split()); print("이미 올라온 타일(준비 작업이 넘겨 줌)", len(extra), "/ 나눔 기준 exclude.txt", len(ex), flush=True)
     elif ex:                                                 # 저장소의 exclude.txt(이미 구운 타일)로 충분하면 API 를 부르지 않는다
         print("제외 타일(exclude.txt)", len(ex), flush=True)
     elif not os.environ.get("NO_UPLOAD"):                    # 이전 실행들이 릴리스에 올린 타일 목록을 읽어 그 타일은 건너뛴다
@@ -38,6 +39,7 @@ if __name__ == "__main__":  # 프로세스 풀 자식이 이 파일을 다시 �
         print("제외 타일(이전 실행 포함)", len(ex), flush=True)
     tiles =[t for t in g.land_tiles() if f"{t[0]}_{t[1]}" not in ex]
     mine = [t for i, t in enumerate(tiles) if i % of == shard]
+    mine = [t for t in mine if f"{t[0]}_{t[1]}" not in extra]
     if os.environ.get("LIMIT"): mine = mine[:int(os.environ["LIMIT"])]
     print(f"shard {shard}/{of}: 전체 {len(tiles)} 중 {len(mine)} 타일", flush=True)
     seq = 0; pending = []; failed = []; last_flush = time.time(); last_mem = 0.0
