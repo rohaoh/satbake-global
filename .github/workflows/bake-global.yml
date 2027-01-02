@@ -74,7 +74,8 @@ jobs:
         run: |
           # 설치 중 needrestart 가 러너 에이전트(hosted-compute-agent 등) 서비스를 재시작하지 못하게 막는다
           export DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l
-          sudo -E apt-get update -qq
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources   # 러너 이미지의 Microsoft 저장소가 Release 파일을 잃어 update 가 exit 100 으로 작업을 즉사시켰다(2027-01-02)
+          sudo -E apt-get update -qq || sudo -E apt-get update -qq --allow-releaseinfo-change || true
           sudo -E apt-get install -y -qq gdal-bin python3-gdal python3-numpy python3-pip
           pip install --break-system-packages -q zstandard
           curl -fsSL --retry 6 --retry-delay 5 --retry-all-errors -o "$RUNNER_TEMP/KTX-Software-4.4.2-Linux-x86_64.deb" https://github.com/KhronosGroup/KTX-Software/releases/download/v4.4.2/KTX-Software-4.4.2-Linux-x86_64.deb
